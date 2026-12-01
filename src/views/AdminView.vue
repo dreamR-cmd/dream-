@@ -1,0 +1,606 @@
+<script setup>
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { renderMarkdown } from '@/composables/usePosts'
+
+const isDev = import.meta.env.DEV
+const API = '/__admin__/posts'
+// 保存 md 会触发 Vite 整页刷新，用 sessionStorage 记住正在编辑的文章
+const LAST_KEY = 'admin:last-slug'
+
+const posts = ref([])
+const loading = ref(true)
+const saving = ref(false)
+const toast = ref('')
+const currentSlug = ref('')
+const slugTouched = ref(false)
+const showPreview = ref(false)
+
+const form = reactive({
+  slug: '',
+  title: '',
+  date: new Date().toISOString().slice(0, 10),
+  tags: '',
+  summary: '',
+  content: ''
+})
+
+const previewHtml = computed(() => (showPreview.value ? renderMarkdown(form.content).html : ''))
+
+let toastTimer = null
+
+function notify(message) {
+  toast.value = message
+  clearTimeout(toastTimer)
+  toastTimer = setTimeout(() => (toast.value = ''), 2400)
+}
+
+async function api(path, options = {}) {
+  const res = await fetch(API + path, {
+    headers: { 'Content-Type': 'application/json' },
+    ...options
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data.message || '请求失败')
+  return data
+}
+
+async function loadList() {
+  loading.value = true
+  try {
+    const data = await api('')
+    posts.value = data.posts
+  } catch (error) {
+    notify(error.message)
+  } finally {
+    loading.value = false
+  }
+}
+
+function resetForm() {
+  currentSlug.value = ''
+  slugTouched.value = false
+  sessionStorage.removeItem(LAST_KEY)
+  Object.assign(form, {
+    slug: '',
+    title: '',
+    date: new Date().toISOString().slice(0, 10),
+    tags: '',
+    summary: '',
+    content: ''
+  })
+  showPreview.value = false
+}
+
+async function openPost(slug) {
+  try {
+    const { post } = await api(`/${slug}`)
+    currentSlug.value = post.slug
+    slugTouched.value = true
+    Object.assign(form, {
+      slug: post.slug,
+      title: post.title || '',
+      date: post.date || '',
+      tags: (post.tags || []).join(', '),
+      summary: post.summary || '',
+      content: post.content || ''
+    })
+    showPreview.value = false
+  } catch (error) {
+    notify(error.message)
+  }
+}
+
+/** 英文标题自动转成文件名，中文标题落到时间戳 */
+function slugFromTitle(title) {
+  const ascii = title
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+  return ascii || `post-${Date.now().toString(36)}`
+}
+
+function onTitleInput() {
+  if (!slugTouched.value) form.slug = slugFromTitle(form.title)
+}
+
+function onSlugInput() {
+  slugTouched.value = true
+}
+
+async function save() {
+  if (!form.title.trim()) return notify('请填写标题')
+  if (!form.slug.trim()) return notify('请填写文件名')
+  if (!form.date) return notify('请选择日期')
+
+  const payload = {
+    slug: form.slug.trim(),
+    title: form.title.trim(),
+    date: form.date,
+    tags: form.tags,
+    summary: form.summary.trim(),
+    content: form.content
+  }
+
+  saving.value = true
+  sessionStorage.setItem(LAST_KEY, payload.slug)
+  try {
+    if (currentSlug.value) {
+      await api(`/${currentSlug.value}`, { method: 'PUT', body: JSON.stringify(payload) })
+      currentSlug.value = payload.slug
+      notify('已保存修改')
+    } else {
+      await api('', { method: 'POST', body: JSON.stringify(payload) })
+      currentSlug.value = payload.slug
+      notify('已创建文章')
+    }
+    await loadList()
+  } catch (error) {
+    notify(error.message)
+  } finally {
+    saving.value = false
+  }
+}
+
+async function remove() {
+  if (!currentSlug.value) return notify('当前还没有保存过这篇文章')
+  if (!window.confirm(`确定删除 ${form.slug}.md？此操作不可撤销。`)) return
+  try {
+    await api(`/${currentSlug.value}`, { method: 'DELETE' })
+    sessionStorage.removeItem(LAST_KEY)
+    resetForm()
+    await loadList()
+    notify('已删除')
+  } catch (error) {
+    notify(error.message)
+  }
+}
+
+function onKeydown(event) {
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+    event.preventDefault()
+    save()
+  }
+}
+
+onMounted(async () => {
+  if (!isDev) return
+  await loadList()
+  const last = sessionStorage.getItem(LAST_KEY)
+  if (last) openPost(last)
+  window.addEventListener('keydown', onKeydown)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKeydown)
+  clearTimeout(toastTimer)
+})
+</script>
+
+<template>
+  <div class="page">
+    <div class="container">
+      <div v-if="!isDev" class="notice card">
+        <h1>写作后台仅限本地使用</h1>
+        <p>
+          这套后台依赖 Vite 开发服务器的文件写入能力，生产环境不会打包进来。
+          请在本机执行 <code>npm run dev</code> 后访问 <code>/#/admin</code>。
+        </p>
+        <RouterLink to="/" class="notice__link">← 返回首页</RouterLink>
+      </div>
+
+      <template v-else>
+        <header class="admin-head">
+          <div>
+            <h1 class="page-title">写作后台</h1>
+            <p class="page-desc">
+              文章保存为 <code>src/posts/*.md</code>，Ctrl / Cmd + S 可快速保存；保存后页面会自动刷新以同步文章数据。
+            </p>
+          </div>
+          <RouterLink to="/" class="admin-head__back">返回站点 →</RouterLink>
+        </header>
+
+        <div class="admin">
+          <aside class="admin__list card">
+            <button class="admin__new" @click="resetForm">＋ 新建文章</button>
+
+            <div v-if="loading" class="admin__hint">加载中…</div>
+            <div v-else-if="!posts.length" class="admin__hint">还没有文章</div>
+
+            <ul v-else class="admin__items">
+              <li v-for="item in posts" :key="item.slug">
+                <button
+                  class="admin__item"
+                  :class="{ 'is-active': currentSlug === item.slug }"
+                  @click="openPost(item.slug)"
+                >
+                  <span class="admin__item-title">{{ item.title }}</span>
+                  <span class="admin__item-meta">{{ item.date }} · {{ item.slug }}</span>
+                </button>
+              </li>
+            </ul>
+          </aside>
+
+          <section class="admin__editor card">
+            <div class="field field--full">
+              <label>标题</label>
+              <input v-model="form.title" type="text" placeholder="文章标题" @input="onTitleInput" />
+            </div>
+
+            <div class="field-row">
+              <div class="field">
+                <label>文件名（URL 标识）</label>
+                <input
+                  v-model="form.slug"
+                  type="text"
+                  placeholder="vue3-reactivity"
+                  @input="onSlugInput"
+                />
+              </div>
+              <div class="field">
+                <label>日期</label>
+                <input v-model="form.date" type="date" />
+              </div>
+            </div>
+
+            <div class="field field--full">
+              <label>标签<span class="field__hint">英文逗号分隔</span></label>
+              <input v-model="form.tags" type="text" placeholder="Vue, 前端, 源码" />
+            </div>
+
+            <div class="field field--full">
+              <label>摘要</label>
+              <textarea v-model="form.summary" rows="2" placeholder="一句话概括，显示在列表卡片上"></textarea>
+            </div>
+
+            <div class="field field--full">
+              <div class="field__head">
+                <label>正文</label>
+                <button class="field__toggle" @click="showPreview = !showPreview">
+                  {{ showPreview ? '关闭预览' : '实时预览' }}
+                </button>
+              </div>
+
+              <div class="editor-body" :class="{ 'editor-body--split': showPreview }">
+                <textarea
+                  v-model="form.content"
+                  class="editor-body__input"
+                  spellcheck="false"
+                  placeholder="## 开始写正文…"
+                ></textarea>
+                <div v-if="showPreview" class="markdown-body editor-body__preview" v-html="previewHtml"></div>
+              </div>
+            </div>
+
+            <footer class="admin__footer">
+              <div class="admin__status">
+                <span v-if="currentSlug" class="tag">已保存为 {{ currentSlug }}.md</span>
+                <span v-else class="tag tag--accent">未保存的新文章</span>
+              </div>
+              <div class="admin__actions">
+                <button v-if="currentSlug" class="btn btn--ghost" @click="remove">删除</button>
+                <button class="btn btn--primary" :disabled="saving" @click="save">
+                  {{ saving ? '保存中…' : '保存' }}
+                </button>
+              </div>
+            </footer>
+          </section>
+        </div>
+      </template>
+    </div>
+
+    <transition name="toast">
+      <div v-if="toast" class="toast">{{ toast }}</div>
+    </transition>
+  </div>
+</template>
+
+<style scoped>
+.notice {
+  padding: 40px;
+}
+
+.notice h1 {
+  margin: 0 0 10px;
+  font-size: 24px;
+}
+
+.notice p {
+  margin: 0 0 18px;
+  color: var(--muted);
+}
+
+.notice code,
+.page-desc code {
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: var(--surface-2);
+  font-family: var(--mono);
+  font-size: 0.88em;
+}
+
+.notice__link {
+  color: var(--accent);
+  font-size: 14px;
+}
+
+.admin-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.admin-head__back {
+  margin-bottom: 28px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.admin-head__back:hover {
+  color: var(--accent);
+}
+
+.admin {
+  display: grid;
+  grid-template-columns: 280px minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+
+.admin__list {
+  padding: 14px;
+  position: sticky;
+  top: 84px;
+  max-height: calc(100vh - 110px);
+  overflow-y: auto;
+}
+
+.admin__new {
+  width: 100%;
+  padding: 9px;
+  border: 1px dashed var(--border);
+  border-radius: 9px;
+  background: var(--surface-2);
+  color: var(--accent);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.admin__new:hover {
+  border-color: var(--accent);
+}
+
+.admin__hint {
+  padding: 20px 6px;
+  color: var(--muted);
+  font-size: 13px;
+  text-align: center;
+}
+
+.admin__items {
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.admin__item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  padding: 9px 10px;
+  border: none;
+  border-radius: 8px;
+  background: none;
+  text-align: left;
+}
+
+.admin__item:hover {
+  background: var(--surface-2);
+}
+
+.admin__item.is-active {
+  background: var(--accent-soft);
+}
+
+.admin__item-title {
+  color: var(--text);
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+
+.admin__item.is-active .admin__item-title {
+  color: var(--accent);
+}
+
+.admin__item-meta {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+.admin__editor {
+  padding: 24px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1;
+  margin-bottom: 16px;
+}
+
+.field--full {
+  width: 100%;
+}
+
+.field-row {
+  display: flex;
+  gap: 14px;
+}
+
+.field label {
+  color: var(--text-soft);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.field__hint {
+  margin-left: 8px;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 400;
+}
+
+.field__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.field__toggle {
+  border: none;
+  background: none;
+  color: var(--accent);
+  font-size: 12.5px;
+}
+
+.field input,
+.field textarea {
+  width: 100%;
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--bg);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 14px;
+  outline: none;
+  transition: border-color 0.15s ease;
+}
+
+.field input:focus,
+.field textarea:focus {
+  border-color: var(--accent);
+}
+
+.editor-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+
+.editor-body--split {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.editor-body__input {
+  min-height: 420px;
+  padding: 14px 16px !important;
+  font-family: var(--mono) !important;
+  font-size: 13px !important;
+  line-height: 1.75 !important;
+  resize: vertical;
+  tab-size: 2;
+}
+
+.editor-body__preview {
+  max-height: 640px;
+  padding: 6px 18px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  overflow-y: auto;
+  background: var(--surface);
+}
+
+.admin__footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+.admin__actions {
+  display: flex;
+  gap: 10px;
+}
+
+.btn {
+  padding: 9px 20px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.btn--primary {
+  background: var(--accent);
+  color: #fff;
+}
+
+.btn--primary:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.btn--ghost {
+  border-color: var(--border);
+  background: var(--surface);
+  color: var(--muted);
+}
+
+.btn--ghost:hover {
+  border-color: #e5484d;
+  color: #e5484d;
+}
+
+.toast {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 80;
+  padding: 10px 18px;
+  border-radius: 10px;
+  background: var(--text);
+  color: var(--bg);
+  font-size: 13.5px;
+  box-shadow: 0 12px 30px -12px rgba(0, 0, 0, 0.4);
+}
+
+.toast-enter-active,
+.toast-leave-active {
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.toast-enter-from,
+.toast-leave-to {
+  opacity: 0;
+  transform: translateY(8px);
+}
+
+@media (max-width: 900px) {
+  .admin {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .admin__list {
+    position: static;
+    max-height: 240px;
+  }
+
+  .editor-body--split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .field-row {
+    flex-direction: column;
+    gap: 0;
+  }
+}
+</style>

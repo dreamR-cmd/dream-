@@ -1,0 +1,172 @@
+/* 文章正文样式：作用于 .markdown-body 容器 */
+.markdown-body {
+  color: var(--text-soft);
+  font-size: 16.5px;
+  line-height: 1.85;
+  word-wrap: break-word;
+}
+
+.markdown-body > *:first-child {
+  margin-top: 0;
+}
+
+.markdown-body h2,
+.markdown-body h3,
+.markdown-body h4 {
+  color: var(--text);
+  line-height: 1.4;
+  letter-spacing: -0.01em;
+  scroll-margin-top: 88px;
+}
+
+.markdown-body h2 {
+  margin: 44px 0 16px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+  font-size: 23px;
+}
+
+.markdown-body h3 {
+  margin: 32px 0 12px;
+  font-size: 19px;
+}
+
+.markdown-body h4 {
+  margin: 24px 0 10px;
+  font-size: 16.5px;
+}
+
+.markdown-body p {
+  margin: 16px 0;
+}
+
+.markdown-body a {
+  color: var(--accent);
+  border-bottom: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+.markdown-body a:hover {
+  border-bottom-color: var(--accent);
+}
+
+.markdown-body ul,
+.markdown-body ol {
+  margin: 16px 0;
+  padding-left: 24px;
+}
+
+.markdown-body li {
+  margin: 7px 0;
+}
+
+.markdown-body li::marker {
+  color: var(--muted);
+}
+
+.markdown-body blockquote {
+  margin: 20px 0;
+  padding: 12px 18px;
+  border-left: 3px solid var(--accent);
+  border-radius: 0 10px 10px 0;
+  background: var(--accent-soft);
+  color: var(--text-soft);
+}
+
+.markdown-body blockquote p {
+  margin: 0;
+}
+
+.markdown-body code {
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 0.87em;
+}
+
+.markdown-body pre {
+  margin: 20px 0;
+  padding: 18px 20px;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: #0f1320;
+  color: #e6e9f2;
+  font-size: 13.5px;
+  line-height: 1.7;
+}
+
+.markdown-body pre code {
+  padding: 0;
+  background: none;
+  color: inherit;
+  font-size: inherit;
+}
+
+.markdown-body table {
+  width: 100%;
+  margin: 22px 0;
+  border-collapse: collapse;
+  font-size: 14.5px;
+}
+
+.markdown-body th,
+.markdown-body td {
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  text-align: left;
+}
+
+.markdown-body th {
+  background: var(--surface-2);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.markdown-body hr {
+  margin: 36px 0;
+  border: none;
+  border-top: 1px solid var(--border);
+}
+
+.markdown-body img {
+  border-radius: 10px;
+}
+
+/* 代码高亮（自定义亮色 token，适配深色代码底） */
+.markdown-body .hljs-keyword,
+.markdown-body .hljs-selector-tag,
+.markdown-body .hljs-literal {
+  color: #c792ea;
+}
+.markdown-body .hljs-string,
+.markdown-body .hljs-attr,
+.markdown-body .hljs-template-tag {
+  color: #a5d6a7;
+}
+.markdown-body .hljs-number,
+.markdown-body .hljs-symbol {
+  color: #f78c6c;
+}
+.markdown-body .hljs-comment {
+  color: #7a869a;
+  font-style: italic;
+}
+.markdown-body .hljs-title,
+.markdown-body .hljs-function .hljs-title,
+.markdown-body .hljs-section {
+  color: #82aaff;
+}
+.markdown-body .hljs-type,
+.markdown-body .hljs-class .hljs-title,
+.markdown-body .hljs-built_in {
+  color: #ffcb6b;
+}
+.markdown-body .hljs-variable,
+.markdown-body .hljs-params {
+  color: #e6e9f2;
+}
+.markdown-body .hljs-meta {
+  color: #7fdbca;
+}
