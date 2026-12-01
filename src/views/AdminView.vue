@@ -3,12 +3,21 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { renderMarkdown } from '@/composables/usePosts'
 
 const isDev = import.meta.env.DEV
-const API = '/__admin__/posts'
+// 本地走 Vite 插件的文件读写，线上走 Pages Functions 提交到 GitHub
+const API = isDev ? '/__admin__/posts' : '/api/posts'
 // 保存 md 会触发 Vite 整页刷新，用 sessionStorage 记住正在编辑的文章
 const LAST_KEY = 'admin:last-slug'
+// 线上模式的访问密码，对应 Cloudflare 环境变量 ADMIN_PASSWORD
+const PASSWORD_KEY = 'admin:password'
+
+const password = ref(isDev ? '' : localStorage.getItem(PASSWORD_KEY) || '')
+const authed = ref(isDev || Boolean(password.value))
+const authError = ref('')
+const checking = ref(false)
 
 const posts = ref([])
 const loading = ref(true)
+const loadError = ref('')
 const saving = ref(false)
 const toast = ref('')
 const currentSlug = ref('')
@@ -36,12 +45,52 @@ function notify(message) {
 
 async function api(path, options = {}) {
   const res = await fetch(API + path, {
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      ...(isDev ? {} : { 'X-Admin-Password': password.value })
+    },
     ...options
   })
   const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(data.message || '请求失败')
+  if (!res.ok) {
+    const error = new Error(data.message || '请求失败')
+    error.status = res.status
+    throw error
+  }
   return data
+}
+
+async function login() {
+  if (!password.value) {
+    authError.value = '请输入访问密码'
+    return
+  }
+
+  checking.value = true
+  authError.value = ''
+  localStorage.setItem(PASSWORD_KEY, password.value)
+
+  try {
+    const data = await api('')
+    posts.value = data.posts
+    loadError.value = ''
+    authed.value = true
+  } catch (error) {
+    localStorage.removeItem(PASSWORD_KEY)
+    authed.value = false
+    authError.value = error.status === 401 ? '密码错误' : error.message
+  } finally {
+    checking.value = false
+  }
+}
+
+function logout() {
+  localStorage.removeItem(PASSWORD_KEY)
+  password.value = ''
+  authed.value = false
+  authError.value = ''
+  posts.value = []
+  resetForm()
 }
 
 async function loadList() {
@@ -49,7 +98,14 @@ async function loadList() {
   try {
     const data = await api('')
     posts.value = data.posts
+    loadError.value = ''
   } catch (error) {
+    if (error.status === 401) {
+      logout()
+      authError.value = '密码已失效，请重新输入'
+      return
+    }
+    loadError.value = error.message
     notify(error.message)
   } finally {
     loading.value = false
@@ -163,11 +219,11 @@ function onKeydown(event) {
 }
 
 onMounted(async () => {
-  if (!isDev) return
+  window.addEventListener('keydown', onKeydown)
+  if (!authed.value) return
   await loadList()
   const last = sessionStorage.getItem(LAST_KEY)
-  if (last) openPost(last)
-  window.addEventListener('keydown', onKeydown)
+  if (last && isDev) openPost(last)
 })
 
 onBeforeUnmount(() => {
@@ -179,31 +235,53 @@ onBeforeUnmount(() => {
 <template>
   <div class="page">
     <div class="container">
-      <div v-if="!isDev" class="notice card">
-        <h1>写作后台仅限本地使用</h1>
-        <p>
-          这套后台依赖 Vite 开发服务器的文件写入能力，生产环境不会打包进来。
-          请在本机执行 <code>npm run dev</code> 后访问 <code>/#/admin</code>。
-        </p>
-        <RouterLink to="/" class="notice__link">← 返回首页</RouterLink>
-      </div>
+      <header class="admin-head">
+        <div>
+          <h1 class="page-title">写作后台</h1>
+          <p class="page-desc">
+            <template v-if="isDev">
+              文章保存为 <code>src/posts/*.md</code>，Ctrl / Cmd + S 可快速保存；保存后页面会自动刷新以同步文章数据。
+            </template>
+            <template v-else>
+              保存会把文章提交到 GitHub 仓库，Cloudflare 重新构建后站点更新，Ctrl / Cmd + S 可快速保存。
+            </template>
+          </p>
+        </div>
+        <div class="admin-head__actions">
+          <button v-if="authed && !isDev" class="link-btn" @click="logout">退出登录</button>
+          <RouterLink to="/" class="admin-head__back">返回站点 →</RouterLink>
+        </div>
+      </header>
+
+      <section v-if="!authed" class="login card">
+        <h2>请输入访问密码</h2>
+        <p>线上后台已开启密码保护，密码保存在 Cloudflare 环境变量 <code>ADMIN_PASSWORD</code> 中。</p>
+        <form class="login__form" @submit.prevent="login">
+          <input
+            v-model="password"
+            type="password"
+            placeholder="访问密码"
+            autocomplete="current-password"
+          />
+          <button class="btn btn--primary" type="submit" :disabled="checking">
+            {{ checking ? '验证中…' : '进入后台' }}
+          </button>
+        </form>
+        <p v-if="authError" class="login__error">{{ authError }}</p>
+      </section>
 
       <template v-else>
-        <header class="admin-head">
-          <div>
-            <h1 class="page-title">写作后台</h1>
-            <p class="page-desc">
-              文章保存为 <code>src/posts/*.md</code>，Ctrl / Cmd + S 可快速保存；保存后页面会自动刷新以同步文章数据。
-            </p>
-          </div>
-          <RouterLink to="/" class="admin-head__back">返回站点 →</RouterLink>
-        </header>
+        <div v-if="!isDev" class="mode-banner">
+          <strong>线上模式</strong>
+          <span>提交后需等待 Cloudflare 重新构建（约 1 分钟）才会在站点上看到更新。</span>
+        </div>
 
         <div class="admin">
           <aside class="admin__list card">
             <button class="admin__new" @click="resetForm">＋ 新建文章</button>
 
             <div v-if="loading" class="admin__hint">加载中…</div>
+            <div v-else-if="loadError" class="admin__hint admin__hint--error">{{ loadError }}</div>
             <div v-else-if="!posts.length" class="admin__hint">还没有文章</div>
 
             <ul v-else class="admin__items">
@@ -295,21 +373,6 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.notice {
-  padding: 40px;
-}
-
-.notice h1 {
-  margin: 0 0 10px;
-  font-size: 24px;
-}
-
-.notice p {
-  margin: 0 0 18px;
-  color: var(--muted);
-}
-
-.notice code,
 .page-desc code {
   padding: 2px 6px;
   border-radius: 6px;
@@ -318,9 +381,23 @@ onBeforeUnmount(() => {
   font-size: 0.88em;
 }
 
-.notice__link {
+.mode-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin-bottom: 18px;
+  padding: 11px 16px;
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border));
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--text-soft);
+  font-size: 13px;
+}
+
+.mode-banner strong {
   color: var(--accent);
-  font-size: 14px;
+  font-size: 12.5px;
 }
 
 .admin-head {
@@ -331,14 +408,85 @@ onBeforeUnmount(() => {
   gap: 12px;
 }
 
-.admin-head__back {
+.admin-head__actions {
+  display: flex;
+  align-items: baseline;
+  gap: 16px;
   margin-bottom: 28px;
+}
+
+.admin-head__back {
   color: var(--muted);
   font-size: 13px;
 }
 
 .admin-head__back:hover {
   color: var(--accent);
+}
+
+.link-btn {
+  border: none;
+  background: none;
+  padding: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.link-btn:hover {
+  color: #e5484d;
+}
+
+.login {
+  max-width: 460px;
+  padding: 32px;
+}
+
+.login h2 {
+  margin: 0 0 8px;
+  font-size: 20px;
+}
+
+.login p {
+  margin: 0 0 18px;
+  color: var(--muted);
+  font-size: 13.5px;
+  line-height: 1.7;
+}
+
+.login code {
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: var(--surface-2);
+  font-family: var(--mono);
+  font-size: 0.88em;
+}
+
+.login__form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.login__form input {
+  flex: 1 1 180px;
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--bg);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 14px;
+  outline: none;
+}
+
+.login__form input:focus {
+  border-color: var(--accent);
+}
+
+.login__error {
+  margin: 14px 0 0;
+  color: #e5484d;
+  font-size: 13px;
 }
 
 .admin {
@@ -376,6 +524,12 @@ onBeforeUnmount(() => {
   color: var(--muted);
   font-size: 13px;
   text-align: center;
+}
+
+.admin__hint--error {
+  color: #e5484d;
+  text-align: left;
+  line-height: 1.7;
 }
 
 .admin__items {

@@ -1,9 +1,9 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { assertSlug, buildFile, parseMeta, stripFrontmatter } from './shared/post-format.js'
 
 const POSTS_DIR = 'src/posts'
 const API_PREFIX = '/__admin__/posts'
-const SLUG_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/
 
 /**
  * 本地写作后台：只在 dev server 下挂载，构建产物中不存在任何写入能力
@@ -39,60 +39,6 @@ export function adminApi() {
       req.on('error', reject)
     })
 
-  const parseMeta = (raw) => {
-    const match = /^---\r?\n([\s\S]*?)\r?\n---/.exec(raw)
-    const meta = {}
-    if (!match) return meta
-
-    for (const line of match[1].split(/\r?\n/)) {
-      const index = line.indexOf(':')
-      if (index === -1) continue
-      const key = line.slice(0, index).trim()
-      const value = line.slice(index + 1).trim()
-      if (/^\[.*\]$/.test(value)) {
-        meta[key] = value
-          .slice(1, -1)
-          .split(',')
-          .map((item) => item.trim().replace(/^["']|["']$/g, ''))
-          .filter(Boolean)
-      } else {
-        meta[key] = value.replace(/^["']|["']$/g, '')
-      }
-    }
-    return meta
-  }
-
-  // frontmatter 值统一处理：去掉换行，含特殊字符时用双引号包裹
-  const fmValue = (value) => {
-    const text = String(value ?? '').replace(/\r?\n/g, ' ').trim()
-    return !text || /[:#\[\]{}",']/.test(text) ? `"${text.replace(/"/g, "'")}"` : text
-  }
-
-  const buildFile = ({ title, date, tags, summary, content }) => {
-    const tagList = (Array.isArray(tags) ? tags : String(tags || '').split(','))
-      .map((tag) => String(tag).replace(/[,[\]"]/g, '').trim())
-      .filter(Boolean)
-
-    return [
-      '---',
-      `title: ${fmValue(title)}`,
-      `date: ${fmValue(date)}`,
-      `tags: [${tagList.join(', ')}]`,
-      `summary: ${fmValue(summary)}`,
-      '---',
-      '',
-      String(content || '').replace(/\r\n/g, '\n').trimEnd(),
-      ''
-    ].join('\n')
-  }
-
-  const ensureSlug = (slug) => {
-    if (!SLUG_RE.test(slug || '')) {
-      throw new Error('文件名只允许字母、数字、下划线和短横线')
-    }
-    return slug
-  }
-
   async function listPosts() {
     const files = await fs.readdir(postsDir())
     const posts = []
@@ -114,15 +60,14 @@ export function adminApi() {
   }
 
   async function readPost(slug) {
-    ensureSlug(slug)
+    assertSlug(slug)
     const file = path.join(postsDir(), `${slug}.md`)
     const raw = await fs.readFile(file, 'utf8')
-    const body = raw.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, '')
-    return { ...parseMeta(raw), slug, content: body }
+    return { ...parseMeta(raw), slug, content: stripFrontmatter(raw) }
   }
 
   async function writePost(payload, currentSlug) {
-    const slug = ensureSlug(payload.slug)
+    const slug = assertSlug(payload.slug)
     const dir = postsDir()
     await fs.mkdir(dir, { recursive: true })
 
@@ -136,7 +81,7 @@ export function adminApi() {
   }
 
   async function removePost(slug) {
-    ensureSlug(slug)
+    assertSlug(slug)
     await fs.unlink(path.join(postsDir(), `${slug}.md`))
   }
 
