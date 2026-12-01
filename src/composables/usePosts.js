@@ -1,3 +1,4 @@
+import { computed, reactive } from 'vue'
 import MarkdownIt from 'markdown-it'
 import hljs from 'highlight.js/lib/core'
 import bash from 'highlight.js/lib/languages/bash'
@@ -13,7 +14,6 @@ import typescript from 'highlight.js/lib/languages/typescript'
 import xml from 'highlight.js/lib/languages/xml'
 import yaml from 'highlight.js/lib/languages/yaml'
 
-// 只注册文章里会用到的语言，避免把整个 highlight.js 打进包里
 hljs.registerLanguage('bash', bash)
 hljs.registerLanguage('css', css)
 hljs.registerLanguage('dockerfile', dockerfile)
@@ -27,16 +27,7 @@ hljs.registerLanguage('typescript', typescript)
 hljs.registerLanguage('xml', xml)
 hljs.registerLanguage('yaml', yaml)
 
-/**
- * 读取 src/posts 下所有 .md 文件（构建时静态收集，无需后端）
- */
-const modules = import.meta.glob('../posts/*.md', {
-  query: '?raw',
-  import: 'default',
-  eager: true
-})
-
-/** 解析文件头部的 frontmatter（支持 key: value 与 key: [a, b]） */
+// ---------- Markdown 解析/渲染 ----------
 function parseFrontmatter(raw) {
   const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(raw)
   if (!match) return { data: {}, body: raw }
@@ -84,15 +75,12 @@ const md = new MarkdownIt({
     if (lang && hljs.getLanguage(lang)) {
       try {
         return hljs.highlight(code, { language: lang, ignoreIllegals: true }).value
-      } catch {
-        /* fallthrough */
-      }
+      } catch { /* fallthrough */ }
     }
     return md.utils.escapeHtml(code)
   }
 })
 
-/** 渲染 markdown，同时返回 HTML 与目录 */
 function render(body) {
   const tokens = md.parse(body, {})
   const used = new Set()
@@ -115,7 +103,6 @@ function render(body) {
   return { html: md.renderer.render(tokens, md.options, {}), toc }
 }
 
-/** 粗略估算阅读时长与字数（中文按字，英文按词） */
 function calcStats(text) {
   const chinese = (text.match(/[\u4e00-\u9fa5]/g) || []).length
   const words = (text.replace(/[\u4e00-\u9fa5]/g, ' ').match(/[a-zA-Z0-9_]+/g) || []).length
@@ -125,67 +112,168 @@ function calcStats(text) {
   }
 }
 
-const posts = Object.entries(modules)
-  .map(([path, raw]) => {
+// ---------- 运行时状态 ----------
+const isDev = import.meta.env.DEV
+const API = '/api/posts'
+
+const state = reactive({
+  list: [],        // 只有元信息 [{ slug, title, date, tags, summary }]
+  details: {},     // slug -> 完整 post（含 html, toc, minutes, chars）
+  loaded: false,
+  error: ''
+})
+
+async function fetchJson(url) {
+  const res = await fetch(url)
+  if (!res.ok) throw new Error(`请求失败：${res.status}`)
+  return res.json()
+}
+
+/** 构建完整 post 对象（带渲染后的 html / toc / 统计） */
+function buildFullPost(meta, content = '') {
+  const { html, toc } = render(content)
+  const stats = calcStats(content)
+  return {
+    slug: meta.slug,
+    title: meta.title || meta.slug,
+    date: meta.date || '',
+    tags: meta.tags || [],
+    summary: meta.summary || '',
+    html,
+    toc,
+    minutes: stats.minutes,
+    chars: stats.chars
+  }
+}
+
+// ---------- Dev 环境：本地文件系统 ----------
+function loadFromDev() {
+  const modules = import.meta.glob('../posts/*.md', {
+    query: '?raw',
+    import: 'default',
+    eager: true
+  })
+
+  const entries = Object.entries(modules).map(([path, raw]) => {
     const slug = path.split('/').pop().replace(/\.md$/, '')
     const { data, body } = parseFrontmatter(raw)
-    const { html, toc } = render(body)
-    const stats = calcStats(body)
-
     return {
       slug,
       title: data.title || slug,
       date: data.date || '',
-      summary: data.summary || '',
       tags: data.tags || [],
-      html,
-      toc,
-      minutes: stats.minutes,
-      chars: stats.chars
+      summary: data.summary || '',
+      _body: body
     }
   })
-  .sort((a, b) => (a.date < b.date ? 1 : -1))
 
-const tagCounts = posts.reduce((acc, post) => {
-  post.tags.forEach((tag) => {
-    acc[tag] = (acc[tag] || 0) + 1
+  entries.sort((a, b) => (a.date < b.date ? 1 : -1))
+
+  // 列表只用元信息
+  state.list = entries.map(({ _body, ...meta }) => meta)
+
+  // 全部预渲染到 details
+  entries.forEach((entry) => {
+    const { _body, ...meta } = entry
+    state.details[entry.slug] = buildFullPost(meta, _body)
   })
-  return acc
-}, {})
 
-export const allPosts = posts
+  state.loaded = true
+}
 
-export const allTags = Object.entries(tagCounts)
-  .map(([name, count]) => ({ name, count }))
-  .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
+// ---------- 生产环境：fetch Worker API ----------
+async function loadFromApi() {
+  try {
+    const data = await fetchJson(API)
+    state.list = (data.posts || []).sort((a, b) => (a.date < b.date ? 1 : -1))
+    state.loaded = true
+  } catch (err) {
+    state.error = err.message
+    throw err
+  }
+}
 
-export const archive = posts.reduce((acc, post) => {
-  const year = (post.date || '').slice(0, 4) || '未分类'
-  const group = acc.find((item) => item.year === year)
-  if (group) group.posts.push(post)
-  else acc.push({ year, posts: [post] })
-  return acc
-}, [])
+/** 初始化应用数据，main.js 在 mount 前调用 */
+export async function init() {
+  if (state.loaded) return
+  if (isDev) {
+    loadFromDev()
+  } else {
+    await loadFromApi()
+  }
+}
 
+/** 懒加载单篇文章详情（生产环境按需 fetch） */
+export async function ensurePost(slug) {
+  if (state.details[slug]) return state.details[slug]
+  if (isDev) return state.details[slug] || null
+
+  try {
+    const { post } = await fetchJson(`${API}/${slug}`)
+    state.details[slug] = buildFullPost(post, post.content || '')
+    return state.details[slug]
+  } catch (err) {
+    return null
+  }
+}
+
+// ---------- 导出的 computed（视图层用） ----------
+const sortedList = computed(() =>
+  [...state.list].sort((a, b) => (a.date < b.date ? 1 : -1))
+)
+
+export const allPosts = computed(() => {
+  // 优先用 details 里的完整数据（含 html/toc）
+  return sortedList.value.map((item) => state.details[item.slug] || item)
+})
+
+export const allTags = computed(() => {
+  const counts = {}
+  state.list.forEach((post) => {
+    ;(post.tags || []).forEach((tag) => {
+      counts[tag] = (counts[tag] || 0) + 1
+    })
+  })
+  return Object.entries(counts)
+    .map(([name, count]) => ({ name, count }))
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
+})
+
+export const archive = computed(() =>
+  sortedList.value.reduce((acc, post) => {
+    const year = (post.date || '').slice(0, 4) || '未分类'
+    const group = acc.find((item) => item.year === year)
+    if (group) group.posts.push(post)
+    else acc.push({ year, posts: [post] })
+    return acc
+  }, [])
+)
+
+/** 同步获取 post（详情未加载时返回占位并触发懒加载） */
 export function getPost(slug) {
-  return posts.find((post) => post.slug === slug)
+  if (state.details[slug]) return state.details[slug]
+  // 异步触发加载，但返回占位让 Vue 先渲染
+  ensurePost(slug).catch(() => {})
+  const meta = state.list.find((p) => p.slug === slug)
+  if (!meta) return null
+  return { ...meta, html: '', toc: [], minutes: 0, chars: 0, _loading: true }
 }
 
 export function getNeighbors(slug) {
-  const index = posts.findIndex((post) => post.slug === slug)
+  const index = sortedList.value.findIndex((post) => post.slug === slug)
   if (index === -1) return { prev: null, next: null }
   return {
-    prev: posts[index + 1] || null,
-    next: posts[index - 1] || null
+    prev: sortedList.value[index + 1] || null,
+    next: sortedList.value[index - 1] || null
   }
 }
 
 export function getRelated(post, limit = 3) {
-  return posts
+  return sortedList.value
     .filter((item) => item.slug !== post.slug)
     .map((item) => ({
       post: item,
-      score: item.tags.filter((tag) => post.tags.includes(tag)).length
+      score: (item.tags || []).filter((tag) => post.tags?.includes(tag)).length
     }))
     .filter((item) => item.score > 0)
     .sort((a, b) => b.score - a.score)
@@ -193,7 +281,6 @@ export function getRelated(post, limit = 3) {
     .map((item) => item.post)
 }
 
-/** 供写作后台做实时预览 */
 export function renderMarkdown(body) {
   return render(body)
 }
@@ -202,16 +289,17 @@ export function formatDate(date) {
   return (date || '').replace(/-/g, ' / ')
 }
 
-/** 关键词 + 标签过滤 */
 export function filterPosts({ keyword = '', tag = '' } = {}) {
   const kw = keyword.trim().toLowerCase()
-  return posts.filter((post) => {
-    const matchTag = !tag || post.tags.includes(tag)
+  return sortedList.value.filter((post) => {
+    const matchTag = !tag || (post.tags || []).includes(tag)
     const matchKeyword =
       !kw ||
-      post.title.toLowerCase().includes(kw) ||
-      post.summary.toLowerCase().includes(kw) ||
-      post.tags.some((item) => item.toLowerCase().includes(kw))
+      (post.title || '').toLowerCase().includes(kw) ||
+      (post.summary || '').toLowerCase().includes(kw) ||
+      (post.tags || []).some((item) => item.toLowerCase().includes(kw))
     return matchTag && matchKeyword
   })
 }
+
+export { state as _postsState }

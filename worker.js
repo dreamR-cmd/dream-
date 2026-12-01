@@ -281,14 +281,16 @@ export default {
     // 非 API 路由 → 透传给静态资源
     if (!route) return env.ASSETS.fetch(request)
 
-    // API 路由 → 统一校验密码
-    try {
-      assertAuthorized(request, env)
-    } catch (error) {
-      return errorResponse(error)
-    }
-
     const method = request.method.toUpperCase()
+
+    // 只有写操作才校验密码（读列表、读详情对主界面公开）
+    if (['POST', 'PUT', 'DELETE'].includes(method)) {
+      try {
+        assertAuthorized(request, env)
+      } catch (error) {
+        return errorResponse(error)
+      }
+    }
 
     try {
       if (route.action === 'list') {
