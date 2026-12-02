@@ -7,4 +7,5 @@ directory = "./dist"
 binding = "ASSETS"
 
 [vars]
+ADMIN_PASSWORD = "137272"
 GITHUB_REPO = "dreamR-cmd/dream-"
