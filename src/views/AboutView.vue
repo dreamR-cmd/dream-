@@ -14,7 +14,10 @@ const stacks = [
   <div class="page">
     <div class="container about">
       <section class="profile card">
-        <div class="profile__avatar">{{ site.avatarText }}</div>
+        <div class="profile__avatar">
+          <img v-if="site.avatar" :src="site.avatar" :alt="site.author" />
+          <span v-else>{{ site.avatarText }}</span>
+        </div>
         <div class="profile__body">
           <h1 class="profile__name">{{ site.author }}</h1>
           <p class="profile__role">全栈开发工程师</p>
@@ -64,14 +67,7 @@ const stacks = [
         </div>
       </section>
 
-      <section class="about-note card">
-        <h3>关于这个站点</h3>
-        <p>
-          站点使用 Vue 3 + Vite 搭建，文章以 Markdown 文件存放于
-          <code>src/posts</code> 目录，构建时由 <code>import.meta.glob</code> 静态收集并渲染，
-          没有后端与数据库，可部署到任意静态托管平台。
-        </p>
-      </section>
+
     </div>
   </div>
 </template>
@@ -104,6 +100,15 @@ const stacks = [
   font-family: var(--mono);
   font-size: 32px;
   font-weight: 800;
+  overflow: hidden;
+}
+
+.profile__avatar img {
+  width: auto;
+  height: 100%;
+  max-width: none;
+  border-radius: 20px;
+  background: none;
 }
 
 .profile__name {
