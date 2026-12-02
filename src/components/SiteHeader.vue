@@ -22,7 +22,8 @@ function toggleTheme() {
   <header class="site-header">
     <div class="container site-header__inner">
       <RouterLink to="/" class="brand">
-        <span class="brand__logo">{{ site.avatarText }}</span>
+        <img v-if="site.avatar" :src="site.avatar" :alt="site.name" class="brand__logo" />
+        <span v-else class="brand__logo">{{ site.avatarText }}</span>
         <span class="brand__text">{{ site.name }}</span>
         <span class="brand__sub">{{ site.title }}</span>
       </RouterLink>
