@@ -110,11 +110,11 @@ button {
   overflow: hidden;
 }
 
-.brand__logo img,
 img.brand__logo {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
+  width: auto;
+  height: 36px;
+  max-width: none;
+  border-radius: 9px;
   background: none;
 }
 
