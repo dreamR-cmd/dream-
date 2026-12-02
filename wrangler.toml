@@ -6,3 +6,8 @@ main = "worker.js"
 directory = "./dist"
 binding = "ASSETS"
 
+[vars]
+GITHUB_REPO = "dreamR-cmd/dream-"
+GITHUB_BRANCH = "main"
+POSTS_DIR = "src/posts"
+
