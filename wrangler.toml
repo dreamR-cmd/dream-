@@ -9,4 +9,3 @@ binding = "ASSETS"
 [vars]
 ADMIN_PASSWORD = "137272"
 GITHUB_REPO = "dreamR-cmd/dream-"
-GITHUB_TOKEN = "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"
