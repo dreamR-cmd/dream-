@@ -9,8 +9,33 @@ const API = isDev ? '/__admin__/posts' : '/api/posts'
 const LAST_KEY = 'admin:last-slug'
 // 线上模式的访问密码，对应 Cloudflare 环境变量 ADMIN_PASSWORD
 const PASSWORD_KEY = 'admin:password'
+const EXPIRE_MS = 2 * 60 * 60 * 1000 // 2 小时
 
-const password = ref(isDev ? '' : localStorage.getItem(PASSWORD_KEY) || '')
+function readStoredPassword() {
+  const raw = localStorage.getItem(PASSWORD_KEY)
+  if (!raw) return ''
+  try {
+    const data = JSON.parse(raw)
+    if (!data?.pwd || !data?.ts) {
+      localStorage.removeItem(PASSWORD_KEY)
+      return ''
+    }
+    if (Date.now() - data.ts > EXPIRE_MS) {
+      localStorage.removeItem(PASSWORD_KEY)
+      return ''
+    }
+    return data.pwd
+  } catch {
+    localStorage.removeItem(PASSWORD_KEY)
+    return ''
+  }
+}
+
+function storePassword(pwd) {
+  localStorage.setItem(PASSWORD_KEY, JSON.stringify({ pwd, ts: Date.now() }))
+}
+
+const password = ref(isDev ? '' : readStoredPassword())
 const authed = ref(isDev || Boolean(password.value))
 const authError = ref('')
 const checking = ref(false)
@@ -36,6 +61,7 @@ const form = reactive({
 const previewHtml = computed(() => (showPreview.value ? renderMarkdown(form.content).html : ''))
 
 let toastTimer = null
+let expireTimer = null
 
 function notify(message) {
   toast.value = message
@@ -57,6 +83,8 @@ async function api(path, options = {}) {
     error.status = res.status
     throw error
   }
+  // 请求成功则续期密码（滑动窗口）
+  if (!isDev) storePassword(password.value)
   return data
 }
 
@@ -68,7 +96,7 @@ async function login() {
 
   checking.value = true
   authError.value = ''
-  localStorage.setItem(PASSWORD_KEY, password.value)
+  storePassword(password.value)
 
   try {
     const data = await api('')
@@ -224,11 +252,22 @@ onMounted(async () => {
   await loadList()
   const last = sessionStorage.getItem(LAST_KEY)
   if (last && isDev) openPost(last)
+
+  // 线上模式：每 5 分钟检查一次密码是否过期，过期则自动登出
+  if (!isDev) {
+    expireTimer = setInterval(() => {
+      if (!readStoredPassword()) {
+        logout()
+        authError.value = '登录已过期，请重新输入密码'
+      }
+    }, 5 * 60 * 1000)
+  }
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown)
   clearTimeout(toastTimer)
+  clearInterval(expireTimer)
 })
 </script>
 
