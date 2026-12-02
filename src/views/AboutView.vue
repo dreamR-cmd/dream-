@@ -104,9 +104,9 @@ const stacks = [
 }
 
 .profile__avatar img {
-  width: auto;
+  width: 100%;
   height: 100%;
-  max-width: none;
+  object-fit: cover;
   border-radius: 20px;
   background: none;
 }
