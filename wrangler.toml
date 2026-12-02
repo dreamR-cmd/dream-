@@ -5,3 +5,6 @@ main = "worker.js"
 [assets]
 directory = "./dist"
 binding = "ASSETS"
+
+[vars]
+GITHUB_REPO = "dreamR-cmd/dream-"
