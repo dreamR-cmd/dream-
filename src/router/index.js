@@ -1,5 +1,6 @@
 import { createRouter, createWebHashHistory } from 'vue-router'
 import HomeView from '@/views/HomeView.vue'
+import { site } from '@/config/site'
 
 const routes = [
   { path: '/', name: 'home', component: HomeView, meta: { title: '首页' } },
@@ -45,7 +46,7 @@ const router = createRouter({
 })
 
 router.afterEach((to) => {
-  const base = 'DevNotes'
+  const base = site.name
   document.title = to.meta.title ? `${to.meta.title} · ${base}` : base
 })
 
