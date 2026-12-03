@@ -8,7 +8,7 @@ const isDev = import.meta.env.DEV
 <template>
   <footer class="site-footer">
     <div class="container site-footer__inner">
-      <span>© {{ year }} {{ site.author }} · 用 Vue 3 + Vite 构建</span>
+      <span>© {{ year }} {{ site.author }}</span>
       <span class="site-footer__links">
         <RouterLink v-if="isDev" to="/admin">写作后台</RouterLink>
         <a v-for="link in site.links" :key="link.label" :href="link.url" target="_blank" rel="noreferrer">
